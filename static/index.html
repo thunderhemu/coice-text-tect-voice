@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Voice PDF Assistant</title>
+</head>
+<body>
+
+<h1>🎤 Voice PDF Assistant</h1>
+
+<button id="startBtn">Start Recording</button>
+<button id="stopBtn" disabled>Stop Recording</button>
+<button id="playBtn" disabled>Play Response</button>
+
+<h3>Your Question:</h3>
+<p id="questionBox" style="color: blue;"></p>
+
+<h3>AI Answer:</h3>
+<p id="answerBox" style="color: green;"></p>
+
+<h3>Logs:</h3>
+<pre id="logBox" style="background:#eee; padding:10px; height:200px; overflow:auto;"></pre>
+
+<script>
+    let recorder;
+    let chunks = [];
+    let audioBlob = null;
+
+    const startBtn = document.getElementById("startBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const playBtn = document.getElementById("playBtn");
+    const questionBox = document.getElementById("questionBox");
+    const answerBox = document.getElementById("answerBox");
+    const logBox = document.getElementById("logBox");
+
+    function log(msg) {
+        console.log(msg);
+        logBox.textContent += msg + "\n";
+        logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    startBtn.onclick = async () => {
+        log("Start Recording clicked.");
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recorder = new MediaRecorder(stream);
+
+        chunks = [];
+        recorder.ondataavailable = e => chunks.push(e.data);
+        recorder.onstop = sendAudio;
+
+        recorder.start();
+        log("Recording started...");
+
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+    };
+
+    stopBtn.onclick = () => {
+        log("Stop Recording clicked.");
+        if (recorder && recorder.state !== "inactive") {
+            recorder.stop();
+        }
+        stopBtn.disabled = true;
+        startBtn.disabled = false;
+    };
+
+    async function sendAudio() {
+        log("Preparing audio blob to send...");
+        const blob = new Blob(chunks, { type: "audio/wav" });
+
+        const formData = new FormData();
+        formData.append("file", blob, "audio.wav");
+
+        try {
+            log("Sending POST /ask...");
+            const res = await fetch("/ask", {
+                method: "POST",
+                body: formData
+            });
+
+            log("Response status: " + res.status);
+
+            if (!res.ok) {
+                const errText = await res.text();
+                log("Backend error: " + errText);
+                return;
+            }
+
+            const data = await res.json();
+            log("JSON received:");
+            log(JSON.stringify(data, null, 2));
+
+            questionBox.textContent = data.question;
+            answerBox.textContent = data.answer;
+
+            // Decode base64 audio
+            const byteString = atob(data.audio_base64);
+            const byteArray = new Uint8Array(byteString.length);
+            for (let i = 0; i < byteString.length; i++) {
+                byteArray[i] = byteString.charCodeAt(i);
+            }
+            audioBlob = new Blob([byteArray], { type: "audio/mpeg" });
+
+            playBtn.disabled = false;
+            log("Audio decoded, ready to play.");
+
+        } catch (err) {
+            log("Frontend error: " + err);
+        }
+    }
+
+    playBtn.onclick = () => {
+        if (!audioBlob) {
+            log("No audio available to play.");
+            return;
+        }
+        log("Playing audio...");
+        const audio = new Audio(URL.createObjectURL(audioBlob));
+        audio.play();
+    };
+</script>
+
+</body>
+</html>
